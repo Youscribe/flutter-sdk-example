@@ -1,7 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+// Direct import ONLY because youscribe_sdk's barrel does not export
+// AudioReaderCallbacks. Remove once the SDK exports it directly.
+import 'package:youscribe_audio_player/youscribe_audio_player.dart'
+    show AudioReaderCallbacks;
 import 'package:youscribe_sdk/youscribe_sdk.dart';
+// Direct import into the SDK's implementation ONLY because youscribe_sdk's
+// barrel does not export TimeCreditExhaustedError (nor any YouScribeError
+// subclass). Remove once the SDK exports it directly.
+// ignore: implementation_imports
+import 'package:youscribe_sdk/src/core/errors/youscribe_error.dart';
 import 'package:youscribe_sdk_example/src/api.dart';
 import 'package:youscribe_sdk_example/src/app/demo_models.dart';
 
@@ -46,6 +55,12 @@ class DemoController extends ChangeNotifier {
   List<DownloadTaskSnapshot> _activeDownloads = const <DownloadTaskSnapshot>[];
   List<ProductFile> _downloadedFiles = const <ProductFile>[];
 
+  DemoReaderThemePreset _themePreset = DemoReaderThemePreset.sdkDefault;
+  bool _overrideAudioTheme = false;
+  DemoLoadingMode _loadingMode = DemoLoadingMode.sdkDefault;
+  DemoWarningMode _warningMode = DemoWarningMode.defaultThreshold;
+  String? _lastTimeCreditEvent;
+
   bool get isSdkReady => _sdk != null;
   bool get isRefreshingToken => _isRefreshingToken;
   bool get isBusy => _busyOperations.isNotEmpty;
@@ -69,6 +84,126 @@ class DemoController extends ChangeNotifier {
       List<ProductFile>.unmodifiable(_downloadedFiles);
   List<DemoLogEntry> get logs => List<DemoLogEntry>.unmodifiable(_logs);
   YouScribeConfig? get sdkConfig => _sdk?.config;
+
+  DemoReaderThemePreset get themePreset => _themePreset;
+  bool get overrideAudioTheme => _overrideAudioTheme;
+  DemoLoadingMode get loadingMode => _loadingMode;
+  DemoWarningMode get warningMode => _warningMode;
+  String? get lastTimeCreditEvent => _lastTimeCreditEvent;
+
+  void setThemePreset(DemoReaderThemePreset preset) {
+    _themePreset = preset;
+    notifyListeners();
+  }
+
+  void setOverrideAudioTheme(bool value) {
+    _overrideAudioTheme = value;
+    notifyListeners();
+  }
+
+  void setLoadingMode(DemoLoadingMode mode) {
+    _loadingMode = mode;
+    notifyListeners();
+  }
+
+  void setWarningMode(DemoWarningMode mode) {
+    _warningMode = mode;
+    notifyListeners();
+  }
+
+  /// Shared theme used to derive coherent defaults for all embedded readers.
+  YouScribeReaderTheme get readerTheme {
+    return switch (_themePreset) {
+      DemoReaderThemePreset.sdkDefault => YouScribeReaderTheme.defaultTheme(),
+      DemoReaderThemePreset.youscribeTeal =>
+        YouScribeReaderTheme.defaultTheme().copyWith(
+          accentColor: const Color(0xFF0C6E78),
+          backButtonLabel: 'Retour',
+        ),
+      DemoReaderThemePreset.nightMode =>
+        YouScribeReaderTheme.defaultTheme().copyWith(
+          backgroundColor: const Color(0xFF121417),
+          surfaceColor: const Color(0xFF1C1F23),
+          accentColor: const Color(0xFF5FB9C9),
+          textColor: const Color(0xFFE7EBEE),
+          mutedTextColor: const Color(0xFF9AA5AC),
+          dividerColor: const Color(0xFF2C3136),
+          backButtonLabel: 'Back',
+        ),
+    };
+  }
+
+  /// Targeted override for the embedded audio reader, takes precedence over
+  /// [readerTheme] when set. `null` lets the audio reader derive its theme
+  /// from [readerTheme] instead.
+  AudioReaderTheme? get audioReaderTheme {
+    if (!_overrideAudioTheme) {
+      return null;
+    }
+    return readerTheme.toAudioReaderTheme().copyWith(
+      primaryColor: const Color(0xFF7C3AED),
+      previewColor: const Color(0xFFD97706),
+    );
+  }
+
+  /// Custom builder for the SDK product loading phase (before a concrete
+  /// reader widget is ready), or `null` to use the SDK default.
+  WidgetBuilder? get productLoadingBuilder {
+    return switch (_loadingMode) {
+      DemoLoadingMode.sdkDefault => null,
+      DemoLoadingMode.hidden => (_) => const SizedBox.shrink(),
+      DemoLoadingMode.custom => (_) => const _DemoLoadingScreen(
+        label: 'Loading product…',
+      ),
+    };
+  }
+
+  /// Custom builder forwarded to the PDF, EPUB, and audio readers for their
+  /// own internal loading phase, or `null` to use the SDK default.
+  WidgetBuilder? get readerLoadingBuilder {
+    return switch (_loadingMode) {
+      DemoLoadingMode.sdkDefault => null,
+      DemoLoadingMode.hidden => (_) => const SizedBox.shrink(),
+      DemoLoadingMode.custom => (_) => const _DemoLoadingScreen(
+        label: 'Preparing reader…',
+      ),
+    };
+  }
+
+  AudioReaderConfiguration get audioReaderConfiguration {
+    if (_warningMode == DemoWarningMode.defaultThreshold) {
+      return const AudioReaderConfiguration();
+    }
+    return AudioReaderConfiguration(
+      warningCalculator: (TimeCreditConsumption c) {
+        return switch (_warningMode) {
+          DemoWarningMode.disabled => false,
+          DemoWarningMode.tenMinutesLeft =>
+            c.remaining != null && c.remaining!.inMinutes < 10,
+          DemoWarningMode.defaultThreshold => false,
+        };
+      },
+    );
+  }
+
+  AudioReaderCallbacks get audioReaderCallbacks {
+    return AudioReaderCallbacks(
+      onOpenProduct: (book) {
+        _addLog(DemoLogKind.reader, 'Audio product navigation for $book.');
+      },
+      onOpenAuthor: (book, author) {
+        _addLog(DemoLogKind.reader, 'Audio author navigation for $book.');
+      },
+      onPreviewEnded: (book) {
+        _addLog(DemoLogKind.reader, 'Audio preview ended for $book.');
+      },
+      onTimeCreditExhausted: (book) {
+        _lastTimeCreditEvent =
+            'onTimeCreditExhausted for $book at ${DateTime.now()}';
+        _setError('Audio time credit exhausted. Propose a subscription.');
+      },
+    );
+  }
 
   String get maskedAuthToken {
     final token = _session?.authToken ?? _sdk?.config.authToken ?? '';
@@ -118,6 +253,78 @@ class DemoController extends ChangeNotifier {
           pdf == null
               ? 'Reader error: $errorMessage'
               : 'Reader error for ${pdf.productId}: $errorMessage',
+        );
+      },
+      onReaderBackground: ({required pdf}) {
+        _addLog(
+          DemoLogKind.reader,
+          'App backgrounded while reading PDF ${pdf.productId}.',
+        );
+      },
+      onReaderForeground: ({required pdf, required backgroundDuration}) {
+        _addLog(
+          DemoLogKind.reader,
+          'App foregrounded after ${backgroundDuration.inSeconds}s away from PDF ${pdf.productId}.',
+        );
+      },
+    );
+  }
+
+  EpubReadingHooks get epubReadingHooks {
+    return EpubReadingHooks(
+      onOpenBook: ({required book, required initialState, required settings}) {
+        _addLog(DemoLogKind.reader, 'Opened EPUB ${book.productId}.');
+      },
+      onCloseBook: ({required book, lastReadingState}) {
+        _addLog(DemoLogKind.reader, 'Closed EPUB ${book.productId}.');
+      },
+      onError: ({book, required errorMessage}) {
+        _setError(
+          book == null
+              ? 'Reader error: $errorMessage'
+              : 'Reader error for ${book.productId}: $errorMessage',
+        );
+      },
+      onReaderBackground: ({required book}) {
+        _addLog(
+          DemoLogKind.reader,
+          'App backgrounded while reading EPUB ${book.productId}.',
+        );
+      },
+      onReaderForeground: ({required book, required backgroundDuration}) {
+        _addLog(
+          DemoLogKind.reader,
+          'App foregrounded after ${backgroundDuration.inSeconds}s away from EPUB ${book.productId}.',
+        );
+      },
+    );
+  }
+
+  AudioReadingHooks get audioReadingHooks {
+    return AudioReadingHooks(
+      onOpenBook: ({required book, required initialState, required settings}) {
+        _addLog(DemoLogKind.reader, 'Opened audiobook ${book.productId}.');
+      },
+      onCloseBook: ({required book, lastReadingState}) {
+        _addLog(DemoLogKind.reader, 'Closed audiobook ${book.productId}.');
+      },
+      onError: ({book, required errorMessage}) {
+        _setError(
+          book == null
+              ? 'Reader error: $errorMessage'
+              : 'Reader error for ${book.productId}: $errorMessage',
+        );
+      },
+      onReaderBackground: ({required book}) {
+        _addLog(
+          DemoLogKind.reader,
+          'App backgrounded while reading audiobook ${book.productId}.',
+        );
+      },
+      onReaderForeground: ({required book, required backgroundDuration}) {
+        _addLog(
+          DemoLogKind.reader,
+          'App foregrounded after ${backgroundDuration.inSeconds}s away from audiobook ${book.productId}.',
         );
       },
     );
@@ -294,6 +501,12 @@ class DemoController extends ChangeNotifier {
         DemoLogKind.download,
         'readProduct($normalizedProductId) -> $isAvailable',
         notify: false,
+      );
+    } on TimeCreditExhaustedError catch (error) {
+      _lastTimeCreditEvent =
+          'readProduct() threw TimeCreditExhaustedError at ${DateTime.now()}';
+      _setError(
+        'Audio time credit exhausted for $normalizedProductId: ${error.message}',
       );
     } catch (error) {
       _setError('Failed to call readProduct(): $error');
@@ -519,7 +732,10 @@ class DemoController extends ChangeNotifier {
         DownloadProgressEvent() ||
         DownloadCompletedEvent() ||
         DownloadFailedEvent() => DemoLogKind.download,
-        ReaderOpenedEvent() || ReaderClosedEvent() => DemoLogKind.reader,
+        ReaderOpenedEvent() ||
+        ReaderClosedEvent() ||
+        ReaderBackgroundEvent() ||
+        ReaderForegroundEvent() => DemoLogKind.reader,
         _ => DemoLogKind.sdk,
       };
 
@@ -685,5 +901,35 @@ class DemoController extends ChangeNotifier {
     if (notify) {
       notifyListeners();
     }
+  }
+}
+
+/// Identifiable placeholder used by [DemoController.productLoadingBuilder]
+/// and [DemoController.readerLoadingBuilder] when the "Custom builder"
+/// loading mode is selected, so the two loading phases stay visually
+/// distinguishable during the demo.
+class _DemoLoadingScreen extends StatelessWidget {
+  const _DemoLoadingScreen({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: const Color(0xFF0C6E78),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const CircularProgressIndicator(color: Colors.white),
+            const SizedBox(height: 16),
+            Text(
+              label,
+              style: const TextStyle(color: Colors.white, fontSize: 16),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

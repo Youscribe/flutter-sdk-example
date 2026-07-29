@@ -2,7 +2,7 @@
 
 This project is a host application example for the YouScribe Flutter SDK.
 
-It is intentionally built with as few dependencies as possible so the SDK integration stays easy to read. The app demonstrates the complete host-side flow described in [INTEGRATION.md](INTEGRATION.md): authentication, SDK initialization, token refresh, product opening, download orchestration, cache inspection, file deletion, and event logging.
+It is intentionally built with as few dependencies as possible so the SDK integration stays easy to read. The app demonstrates the complete host-side flow described in [INTEGRATION-1.2.0.md](INTEGRATION-1.2.0.md): authentication, SDK initialization, token refresh, product opening, download orchestration, cache inspection, file deletion, and event logging.
 
 The UI is intentionally split in two layers:
 
@@ -15,8 +15,11 @@ The UI is intentionally split in two layers:
 * Host-managed authentication with [lib/src/api.dart](lib/src/api.dart) using a generic identifier.
 * Auth token propagation with `updateAuthToken()`.
 * Product preflight with `readProduct()`.
-* Reader launch with `YouScribeReader(productId: ...)`.
-* PDF reader lifecycle hooks through `PdfReadingHooks`.
+* Reader launch with `YouScribeReader(productId: ...)`, adapting to PDF, EPUB, or audio.
+* Reader lifecycle hooks through `PdfReadingHooks`, `EpubReadingHooks`, and `AudioReadingHooks`, including `onReaderBackground` / `onReaderForeground`.
+* Reader theming through `YouScribeReaderTheme` and per-reader overrides (`pdfReaderTheme`, `epubReaderTheme`, `audioReaderTheme`).
+* Custom loading screens through `productLoadingBuilder` and `readerLoadingBuilder`.
+* Audio time-credit management: the warning threshold via `AudioReaderConfiguration.warningCalculator`, exhaustion handling via `AudioReaderCallbacks.onTimeCreditExhausted`, and `TimeCreditExhaustedError`.
 * Download start with `download(productId: ...)`.
 * Download resume with `trackDownload(productId: ...)`.
 * Global active download observation with `watchActiveDownloads()`.
@@ -24,7 +27,7 @@ The UI is intentionally split in two layers:
 * SDK-level cancellation with `stopDownload(productId)`.
 * Cache checks with `isFileAvailable()` and `getDownloadedFiles()`.
 * File cleanup with `deleteFile(productId: ...)`.
-* SDK event monitoring with `YouScribeSDK.instance.events`.
+* SDK event monitoring with `YouScribeSDK.instance.events`, including `ReaderBackgroundEvent` / `ReaderForegroundEvent`.
 * Host-driven token refresh using the SDK `onTokenExpired` callback.
 
 ## Project structure
@@ -77,7 +80,7 @@ Each action is described directly in the UI so the demo can be used as a guided 
 
 ## Private package setup
 
-The SDK is published on a private Dart registry. The example app declares `youscribe_sdk` and also adds `dependency_overrides` for the private transitive packages so `flutter pub get` resolves them from the same registry:
+The SDK is published on the private `Wyatt-FOSS` Dart registry (the older `Wyatt-Studio` org no longer serves `youscribe_sdk` 1.2.0). The example app declares `youscribe_sdk` and also adds `dependency_overrides` for the private transitive packages so `flutter pub get` resolves them from the same registry:
 
 * `youscribe_audio_player`
 * `youscribe_epub_reader`
@@ -85,9 +88,13 @@ The SDK is published on a private Dart registry. The example app declares `yousc
 
 Without those overrides, `pub` attempts to resolve some transitive packages from `pub.dev` and dependency resolution fails.
 
+Since 1.2.0, `youscribe_epub_reader` depends on `flutter_readium`, which is pinned through two additional `dependency_overrides` pointing at a git fork (`https://github.com/hugo-pcl/flutter_readium.git`, ref `feat/auto-scroll`).
+
+`youscribe_audio_player` is also declared as a **direct** dependency (not just an override). This is a workaround, not a design choice: `youscribe_sdk`'s barrel file (`package:youscribe_sdk/youscribe_sdk.dart`) does not export `AudioReaderCallbacks`, even though it exports the sibling `AudioReaderTheme`, `AudioReaderConfiguration`, and `TimeCreditConsumption` types from the same package. Similarly, `demo_controller.dart` imports `package:youscribe_sdk/src/core/errors/youscribe_error.dart` directly (with `// ignore: implementation_imports`) because `TimeCreditExhaustedError` is not exported either, despite being documented in the integration guide. Both should be fixed upstream in the SDK's barrel export list; once they are, the direct `youscribe_audio_player` dependency and the `src/` import in this example can be removed.
+
 ## Android reader integration
 
-The Android host app is configured for the Nutrient-backed PDF reader used by the SDK:
+The Android host app is configured for the Nutrient-backed PDF reader and the Readium-backed EPUB reader used by the SDK:
 
 * `compileSdk = 36`
 * `minSdk = 24`
@@ -98,10 +105,20 @@ The Android host app is configured for the Nutrient-backed PDF reader used by th
 * `PSPDFKit.Theme.Default` as the Android normal theme
 * `back_icon.xml` in the drawable resources
 * `INTERNET` permission in the main manifest
+* core library desugaring (`isCoreLibraryDesugaringEnabled = true` and `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")`), required by Readium's Java 8+ dependencies
 
 These changes are already applied in this example project.
 
 The integration guide currently mentions `compileSdkVersion 35` as a baseline, but the current resolved plugin set used by this example requires Android SDK 36. The active Nutrient Flutter plugin also targets `minSdk 24` , so the example app is pinned to those working values.
+
+## EPUB reader integration (Readium)
+
+EPUB reading is implemented on top of the Readium engine (`flutter_readium`), which needs native configuration on both platforms:
+
+* **Android**: core library desugaring (see above), already required by `minSdk 24`.
+* **iOS**: `ios/Podfile` adds `use_modular_headers!` and six Readium pods (`ReadiumShared`, `ReadiumInternal`, `ReadiumStreamer`, `ReadiumNavigator`, `ReadiumOPDS` at swift-toolkit 3.9.0, and `ReadiumZIPFoundation` 3.0.1) inside `target 'Runner'`. The Runner target's `IPHONEOS_DEPLOYMENT_TARGET` is raised to `16.0` to match Readium's requirements.
+
+Run `pod install` in `ios/` after `flutter pub get` to fetch these pods.
 
 ## Running the demo
 

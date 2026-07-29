@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:youscribe_sdk/youscribe_sdk.dart';
 import 'package:youscribe_sdk_example/src/app/demo_controller.dart';
+import 'package:youscribe_sdk_example/src/app/demo_models.dart';
 
 class DemoPage extends StatefulWidget {
   const DemoPage({required this.controller, super.key});
@@ -98,6 +99,14 @@ class _DemoPageState extends State<DemoPage> {
                           ),
                           SizedBox(
                             width: cardWidth,
+                            child: _ReaderThemingSection(controller: controller),
+                          ),
+                          SizedBox(
+                            width: cardWidth,
+                            child: _LoadingScreensSection(controller: controller),
+                          ),
+                          SizedBox(
+                            width: cardWidth,
                             child: _ProgrammaticActionsSection(
                               controller: controller,
                             ),
@@ -115,6 +124,10 @@ class _DemoPageState extends State<DemoPage> {
                               controller: controller,
                               onOpenReader: _openReaderForProduct,
                             ),
+                          ),
+                          SizedBox(
+                            width: cardWidth,
+                            child: _TimeCreditSection(controller: controller),
                           ),
                           SizedBox(
                             width: cardWidth,
@@ -142,11 +155,21 @@ class _DemoPageState extends State<DemoPage> {
       return;
     }
 
+    final controller = widget.controller;
+
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => YouScribeReader(
           productId: productId,
-          pdfReadingHooks: widget.controller.pdfReadingHooks,
+          pdfReadingHooks: controller.pdfReadingHooks,
+          epubReadingHooks: controller.epubReadingHooks,
+          audioReadingHooks: controller.audioReadingHooks,
+          theme: controller.readerTheme,
+          audioReaderTheme: controller.audioReaderTheme,
+          productLoadingBuilder: controller.productLoadingBuilder,
+          readerLoadingBuilder: controller.readerLoadingBuilder,
+          audioReaderConfiguration: controller.audioReaderConfiguration,
+          audioReaderCallbacks: controller.audioReaderCallbacks,
         ),
       ),
     );
@@ -202,7 +225,7 @@ class _HeroHeader extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Start with the simplest host-app flow: authenticate, enter a product ID, and open YouScribeReader. The lower sections then expose the programmatic APIs with enough context to understand when you would use them instead of the default reader flow.',
+            'Start with the simplest host-app flow: authenticate, enter a product ID, and open YouScribeReader. The reader itself adapts to the product: PDF, EPUB, or audio. The lower sections then expose the programmatic APIs with enough context to understand when you would use them instead of the default reader flow.',
             style: theme.textTheme.bodyLarge?.copyWith(
               color: const Color(0xFF2E4347),
               height: 1.4,
@@ -491,6 +514,169 @@ class _ReaderJourneySection extends StatelessWidget {
               value: file.metadata.isTemporarily.toString(),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ReaderThemingSection extends StatelessWidget {
+  const _ReaderThemingSection({required this.controller});
+
+  final DemoController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = controller.readerTheme;
+    final audioOverride = controller.audioReaderTheme;
+
+    return _SectionCard(
+      title: 'Reader theming',
+      subtitle:
+          'YouScribeReader accepts a shared theme for coherent defaults across the PDF, EPUB, and audio readers, plus optional per-reader overrides. Priority: reader-specific theme (e.g. audioReaderTheme) > shared theme > SDK default.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SegmentedButton<DemoReaderThemePreset>(
+            segments: DemoReaderThemePreset.values
+                .map(
+                  (preset) => ButtonSegment<DemoReaderThemePreset>(
+                    value: preset,
+                    label: Text(preset.label),
+                  ),
+                )
+                .toList(),
+            selected: <DemoReaderThemePreset>{controller.themePreset},
+            onSelectionChanged: (selection) =>
+                controller.setThemePreset(selection.first),
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Override the audio reader theme'),
+            subtitle: const Text(
+              'Sets audioReaderTheme explicitly, so only the audio reader deviates from the shared theme.',
+            ),
+            value: controller.overrideAudioTheme,
+            onChanged: controller.setOverrideAudioTheme,
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: <Widget>[
+              _ColorSwatch(label: 'Background', color: theme.backgroundColor),
+              _ColorSwatch(label: 'Accent', color: theme.accentColor),
+              _ColorSwatch(label: 'Text', color: theme.textColor),
+              if (audioOverride != null)
+                _ColorSwatch(
+                  label: 'Audio primary (override)',
+                  color: audioOverride.primaryColor,
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _InfoLine(label: 'Back button label', value: theme.backButtonLabel),
+        ],
+      ),
+    );
+  }
+}
+
+class _ColorSwatch extends StatelessWidget {
+  const _ColorSwatch({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 18,
+          height: 18,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(color: const Color(0xFFD8E0DD)),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    );
+  }
+}
+
+class _LoadingScreensSection extends StatelessWidget {
+  const _LoadingScreensSection({required this.controller});
+
+  final DemoController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return _SectionCard(
+      title: 'Loading screens',
+      subtitle:
+          'YouScribeReader distinguishes two loading phases: productLoadingBuilder covers the SDK loading step before a concrete reader is ready, while readerLoadingBuilder is forwarded to the PDF, EPUB, and audio readers for their own internal loading step. Both can be replaced or hidden entirely.',
+      child: SegmentedButton<DemoLoadingMode>(
+        segments: DemoLoadingMode.values
+            .map(
+              (mode) => ButtonSegment<DemoLoadingMode>(
+                value: mode,
+                label: Text(mode.label),
+              ),
+            )
+            .toList(),
+        selected: <DemoLoadingMode>{controller.loadingMode},
+        onSelectionChanged: (selection) =>
+            controller.setLoadingMode(selection.first),
+      ),
+    );
+  }
+}
+
+class _TimeCreditSection extends StatelessWidget {
+  const _TimeCreditSection({required this.controller});
+
+  final DemoController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return _SectionCard(
+      title: 'Audio time credit',
+      subtitle:
+          'For remote-streamed audiobooks, the SDK checks the time credit on reader open (blocking dialog if exhausted, non-blocking warning above the threshold below) and again on play after a pause of an hour or more. If the time-credit API is unreachable, the SDK fails open and playback stays allowed.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            'Warning threshold (AudioReaderConfiguration.warningCalculator)',
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          SegmentedButton<DemoWarningMode>(
+            segments: DemoWarningMode.values
+                .map(
+                  (mode) => ButtonSegment<DemoWarningMode>(
+                    value: mode,
+                    label: Text(mode.label),
+                  ),
+                )
+                .toList(),
+            selected: <DemoWarningMode>{controller.warningMode},
+            onSelectionChanged: (selection) =>
+                controller.setWarningMode(selection.first),
+          ),
+          const SizedBox(height: 16),
+          _InfoLine(
+            label: 'Last credit event',
+            value: controller.lastTimeCreditEvent ?? 'None observed yet.',
+          ),
         ],
       ),
     );

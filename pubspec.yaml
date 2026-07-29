@@ -10,8 +10,15 @@ dependencies:
   flutter:
     sdk: flutter
   youscribe_sdk:
-    hosted: https://git.wyatt-studio.fr/api/packages/Wyatt-Studio/pub/
-    version: 1.0.0
+    hosted: https://git.wyatt-studio.fr/api/packages/Wyatt-FOSS/pub/
+    version: 1.2.0
+  # Direct dependency ONLY because youscribe_sdk's barrel file does not export
+  # AudioReaderCallbacks (it only re-exports AudioReaderTheme,
+  # TimeCreditConsumption and AudioReaderConfiguration). Remove this once the
+  # SDK exports it directly.
+  youscribe_audio_player:
+    hosted: https://git.wyatt-studio.fr/api/packages/Wyatt-FOSS/pub/
+    version: 1.2.0
 
 dev_dependencies:
   flutter_test:
@@ -20,15 +27,25 @@ dev_dependencies:
 
 dependency_overrides:
   youscribe_audio_player:
-    hosted: https://git.wyatt-studio.fr/api/packages/Wyatt-Studio/pub/
-    version: 1.0.0
+    hosted: https://git.wyatt-studio.fr/api/packages/Wyatt-FOSS/pub/
+    version: 1.2.0
   youscribe_epub_reader:
-    hosted: https://git.wyatt-studio.fr/api/packages/Wyatt-Studio/pub/
-    version: 1.0.0
+    hosted: https://git.wyatt-studio.fr/api/packages/Wyatt-FOSS/pub/
+    version: 1.2.0
   youscribe_pdf_reader:
-    hosted: https://git.wyatt-studio.fr/api/packages/Wyatt-Studio/pub/
-    version: 1.0.0
+    hosted: https://git.wyatt-studio.fr/api/packages/Wyatt-FOSS/pub/
+    version: 1.2.0
   nutrient_flutter: 5.3.1
+  flutter_readium:
+    git:
+      url: https://github.com/hugo-pcl/flutter_readium.git
+      path: flutter_readium
+      ref: feat/auto-scroll
+  flutter_readium_platform_interface:
+    git:
+      url: https://github.com/hugo-pcl/flutter_readium.git
+      path: flutter_readium_platform_interface
+      ref: feat/auto-scroll
 
 flutter:
   uses-material-design: true
